@@ -678,25 +678,34 @@ class MasterNotifier:
         return sent
 
     def check_and_send_evening_summary(self, context, dry_run=None):
-        """Meaningful check-ins by default; daily cadence remains an explicit preference."""
+        """Send at most one evening check-in per Seoul day (default: daily at >=21:00 KST)."""
         from .operator_channel import OperatorChannel
         from .generator import generator
         from .memory_store import memory_store
         from .runtime import may_publish
         import hashlib
-        channel=OperatorChannel(); state=channel.load(); mode=state.get("checkins","meaningful")
+        channel=OperatorChannel(); state=channel.load(); mode=state.get("checkins","daily")
         if mode=="off": return False
         dry=bool(dry_run) or not may_publish()
         now=get_seoul_datetime(); today=now.date().isoformat()
-        if mode=="daily" and (now.hour<21 or memory_store.get_last_daily_report_date()==today): return False
+        if now.hour<21 or memory_store.get_last_daily_report_date()==today: return False
+        notes=state.get("notes",{})
+        if any(v.get("sent") and (k==f"daily:{today}" or k.startswith(f"meaningful:{today}:")) for k,v in notes.items()):
+            return False
+        key_prefix=f"daily:{today}" if mode=="daily" else f"meaningful:{today}:"
+        pending=next(((k,v) for k,v in notes.items()
+                      if (k==key_prefix if mode=="daily" else k.startswith(key_prefix))
+                      and v.get("text") and not v.get("sent") and not v.get("skipped")),None)
         activity=memory_store.get_daily_activity_summary(now.date())
-        if mode=="meaningful" and not (activity.get("posts") or activity.get("replies")): return False
-        # Whole-day catch-up is no longer generated merely because a date was missed.
-        material={k:activity.get(k,[]) for k in ("posts","replies")}
-        key=mode+":"+hashlib.sha256(json.dumps({"date":today,"activity":material},sort_keys=True).encode()).hexdigest()[:24]
-        note=state["notes"].get(key,{})
-        if note.get("sent") or note.get("skipped"): return False
-        if not note:
+        if pending is not None:
+            key,note=pending
+        else:
+            if mode=="meaningful" and not (activity.get("posts") or activity.get("replies")): return False
+            # Whole-day catch-up is no longer generated merely because a date was missed.
+            material={k:activity.get(k,[]) for k in ("posts","replies")}
+            key=f"daily:{today}" if mode=="daily" else f"meaningful:{today}:"+hashlib.sha256(
+                json.dumps({"date":today,"activity":material},sort_keys=True).encode()).hexdigest()[:24]
+            if notes.get(key,{}).get("skipped"): return False
             if mode=="meaningful":
                 from .generator import parse_json_object
                 raw,_=generator._call_llm(

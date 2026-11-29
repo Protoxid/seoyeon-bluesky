@@ -28,12 +28,12 @@ Every few days (at most every 60 hours, only with at least four recent posts) sh
 
 ## Check-in preference
 
-Default: **meaningful**. New confirmed public posts or replies may prompt a model to decide whether a private note is worth sharing. Routine activity can remain unreported. An unchanged activity set is not repeatedly reconsidered after a silence decision, and no catch-up message is manufactured just because yesterday passed. This first version does not initiate notes solely from private reflections or unfinished work.
+Default: **daily**. Both automatic personal check-in modes (`daily` and `meaningful`) wait until at or after 21:00 Seoul time and send **at most one** confirmed check-in per Seoul day; no catch-up message is manufactured just because yesterday passed. This first version does not initiate notes solely from private reflections or unfinished work.
 
 Send one of these messages in Telegram:
 
-- `/checkins meaningful` — optional notes grounded in confirmed activity.
-- `/checkins daily` — one summary at or after 21:00 Seoul time when generation and delivery succeed; no backlog of missed days.
+- `/checkins daily` — one end-of-day summary at or after 21:00 Seoul time when generation and delivery succeed; no backlog of missed days.
+- `/checkins meaningful` — at or after 21:00 Seoul time, at most one note grounded in confirmed daily posts/replies (stays silent if nothing happened or if the model chooses silence; an unchanged activity set is not reconsidered after a silence decision).
 - `/checkins off` — disable automatic personal check-ins.
 
 **Language.** Check-ins are written in `OPERATOR_LANGUAGE` (default English), even when her public posts are in Korean. Replies to the operator follow the language of his latest message and fall back to `OPERATOR_LANGUAGE` when that is unclear.

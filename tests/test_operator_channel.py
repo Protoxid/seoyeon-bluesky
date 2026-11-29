@@ -55,7 +55,12 @@ class TestOperatorChannel(unittest.TestCase):
         publish.assert_called_once()
 
     def setUp(self):
+        from agent.memory_store import memory_store
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self._orig_ctx=memory_store.recent_context_file
+        memory_store.recent_context_file=Path(self.temp.name)/"recent_context.json"
+        memory_store.recent_context_file.write_text("{}",encoding="utf-8")
+        self.addCleanup(setattr,memory_store,"recent_context_file",self._orig_ctx)
         self.channel=OperatorChannel(Path(self.temp.name)/"operator.json",persist=lambda:None)
         self.patch=patch("agent.operator_channel.OperatorChannel",return_value=self.channel)
         self.patch.start(); self.addCleanup(self.patch.stop)
@@ -135,17 +140,72 @@ class TestOperatorChannel(unittest.TestCase):
         self.assertIn("private favorite film",call.call_args.args[1])
         self.assertIn("able to disagree",call.call_args.args[0])
     def test_silent_checkin_decision_is_not_regenerated_for_same_activity(self):
+        self.channel.setting("meaningful")
         activity={"posts":[{"text":"a public post"}],"replies":[]}
-        with execution_mode("live"), patch("agent.memory_store.memory_store.get_daily_activity_summary",return_value=activity), patch.object(generator,"_call_llm",return_value=('{"share":false}',"mock")) as choose, patch.object(generator,"generate_daily_report") as report:
+        evening=dt.datetime(2026,11,29,21,30,tzinfo=dt.timezone(dt.timedelta(hours=9)))
+        with execution_mode("live"), patch("agent.notifier.get_seoul_datetime",return_value=evening), patch("agent.memory_store.memory_store.get_daily_activity_summary",return_value=activity), patch.object(generator,"_call_llm",return_value=('{"share":false}',"mock")) as choose, patch.object(generator,"generate_daily_report") as report:
             self.assertFalse(self.notifier.check_and_send_evening_summary(self.context))
             self.assertFalse(self.notifier.check_and_send_evening_summary(self.context))
             choose.assert_called_once(); report.assert_not_called()
     def test_checkin_retry_keeps_identical_text(self):
+        self.channel.setting("meaningful")
         activity={"posts":[{"text":"a public post"}],"replies":[]}
-        with execution_mode("live"), patch("agent.memory_store.memory_store.get_daily_activity_summary",return_value=activity), patch.object(generator,"_call_llm",return_value=('{"share":true}',"mock")), patch.object(generator,"generate_daily_report",return_value=("a private note","mock")) as draft, patch.object(self.notifier,"send_daily_summary",side_effect=[False,True]) as send:
+        evening=dt.datetime(2026,11,29,21,30,tzinfo=dt.timezone(dt.timedelta(hours=9)))
+        with execution_mode("live"), patch("agent.notifier.get_seoul_datetime",return_value=evening), patch("agent.memory_store.memory_store.get_daily_activity_summary",return_value=activity), patch.object(generator,"_call_llm",return_value=('{"share":true}',"mock")), patch.object(generator,"generate_daily_report",return_value=("a private note","mock")) as draft, patch.object(self.notifier,"send_daily_summary",side_effect=[False,True]) as send:
             self.notifier.check_and_send_evening_summary(self.context)
             self.notifier.check_and_send_evening_summary(self.context)
             draft.assert_called_once()
+            self.assertEqual(send.call_args_list[0].args[0],send.call_args_list[1].args[0])
+    def test_default_checkins_mode_is_daily_and_waits_until_evening(self):
+        self.assertEqual(self.channel.load()["checkins"],"daily")
+        kst=dt.timezone(dt.timedelta(hours=9))
+        afternoon=dt.datetime(2026,11,29,14,0,tzinfo=kst)
+        evening1=dt.datetime(2026,11,29,21,30,tzinfo=kst)
+        evening2=dt.datetime(2026,11,29,22,0,tzinfo=kst)
+        act1={"posts":[{"text":"morning post"}],"replies":[]}
+        act2={"posts":[{"text":"morning post"},{"text":"late post"}],"replies":[]}
+        with execution_mode("live"), patch("agent.memory_store.memory_store.get_daily_activity_summary",side_effect=[act1,act2]) as _, patch.object(generator,"generate_daily_report",return_value=("evening summary","mock")) as draft, patch.object(self.notifier,"send_daily_summary",return_value=True) as send:
+            with patch("agent.notifier.get_seoul_datetime",return_value=afternoon):
+                self.assertFalse(self.notifier.check_and_send_evening_summary(self.context))
+            draft.assert_not_called(); send.assert_not_called()
+            with patch("agent.notifier.get_seoul_datetime",return_value=evening1):
+                self.assertTrue(self.notifier.check_and_send_evening_summary(self.context))
+            with patch("agent.notifier.get_seoul_datetime",return_value=evening2):
+                self.assertFalse(self.notifier.check_and_send_evening_summary(self.context))
+            draft.assert_called_once(); send.assert_called_once()
+    def test_meaningful_mode_waits_until_evening_and_caps_at_one_per_day(self):
+        self.channel.setting("meaningful")
+        kst=dt.timezone(dt.timedelta(hours=9))
+        afternoon=dt.datetime(2026,11,29,15,0,tzinfo=kst)
+        evening1=dt.datetime(2026,11,29,21,15,tzinfo=kst)
+        evening2=dt.datetime(2026,11,29,21,45,tzinfo=kst)
+        act1={"posts":[{"text":"first post"}],"replies":[]}
+        act2={"posts":[{"text":"first post"}],"replies":[{"reply_text":"extra reply"}]}
+        with execution_mode("live"), patch("agent.memory_store.memory_store.get_daily_activity_summary",side_effect=[act1,act2]), patch.object(generator,"_call_llm",return_value=('{"share":true}',"mock")) as choose, patch.object(generator,"generate_daily_report",return_value=("one meaningful note","mock")) as draft, patch.object(self.notifier,"send_daily_summary",return_value=True) as send:
+            with patch("agent.notifier.get_seoul_datetime",return_value=afternoon):
+                self.assertFalse(self.notifier.check_and_send_evening_summary(self.context))
+            choose.assert_not_called(); send.assert_not_called()
+            with patch("agent.notifier.get_seoul_datetime",return_value=evening1):
+                self.assertTrue(self.notifier.check_and_send_evening_summary(self.context))
+            with patch("agent.notifier.get_seoul_datetime",return_value=evening2):
+                self.assertFalse(self.notifier.check_and_send_evening_summary(self.context))
+            choose.assert_called_once(); draft.assert_called_once(); send.assert_called_once()
+    def test_daily_mode_retry_reuses_frozen_note_across_new_activity(self):
+        kst=dt.timezone(dt.timedelta(hours=9))
+        evening1=dt.datetime(2026,11,29,21,15,tzinfo=kst)
+        evening2=dt.datetime(2026,11,29,21,45,tzinfo=kst)
+        evening3=dt.datetime(2026,11,29,22,15,tzinfo=kst)
+        act1={"posts":[{"text":"first"}],"replies":[]}
+        act2={"posts":[{"text":"first"},{"text":"second"}],"replies":[]}
+        with execution_mode("live"), patch("agent.memory_store.memory_store.get_daily_activity_summary",side_effect=[act1,act2]), patch.object(generator,"generate_daily_report",return_value=("frozen summary","mock")) as draft, patch.object(self.notifier,"send_daily_summary",side_effect=[False,True]) as send:
+            with patch("agent.notifier.get_seoul_datetime",return_value=evening1):
+                self.assertFalse(self.notifier.check_and_send_evening_summary(self.context))
+            with patch("agent.notifier.get_seoul_datetime",return_value=evening2):
+                self.assertTrue(self.notifier.check_and_send_evening_summary(self.context))
+            with patch("agent.notifier.get_seoul_datetime",return_value=evening3):
+                self.assertFalse(self.notifier.check_and_send_evening_summary(self.context))
+            draft.assert_called_once()
+            self.assertEqual(send.call_count,2)
             self.assertEqual(send.call_args_list[0].args[0],send.call_args_list[1].args[0])
     def test_off_suppresses_personal_notes_but_not_operations(self):
         self.channel.setting("off")

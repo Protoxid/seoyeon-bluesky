@@ -210,11 +210,25 @@ class TestTelegramNotifier(unittest.TestCase):
                     self.assertNotIn("!", reply)
 
     def test_no_automatic_catchup_for_missed_date(self):
+        import datetime as dt
         from agent.context_engine import build_environment_context
+        from agent.operator_channel import OperatorChannel
+        kst = dt.timezone(dt.timedelta(hours=9))
+        morning = dt.datetime(2026, 10, 2, 10, 0, tzinfo=kst)
+        evening = dt.datetime(2026, 10, 2, 21, 30, tzinfo=kst)
+        channel = OperatorChannel(pathlib.Path(self.tmp_dir.name) / "operator.json", persist=lambda: None)
         memory_store.set_last_daily_report_date("2026-10-01")
-        with patch.object(memory_store,"get_daily_activity_summary",return_value={"posts":[],"replies":[]}), patch.object(generator,"generate_daily_report") as report:
-            self.assertFalse(self.notifier.check_and_send_evening_summary(build_environment_context(),dry_run=True))
-            report.assert_not_called()
+        with patch("agent.operator_channel.OperatorChannel", return_value=channel), \
+             patch.object(memory_store, "get_daily_activity_summary", return_value={"posts": [], "replies": []}), \
+             patch.object(generator, "generate_daily_report", return_value=("evening note", "mock")) as report, \
+             patch.object(self.notifier, "send_daily_summary", return_value=True):
+            with patch("agent.notifier.get_seoul_datetime", return_value=morning):
+                self.assertFalse(self.notifier.check_and_send_evening_summary(build_environment_context(), dry_run=True))
+                report.assert_not_called()
+            with patch("agent.notifier.get_seoul_datetime", return_value=evening):
+                self.assertTrue(self.notifier.check_and_send_evening_summary(build_environment_context(), dry_run=True))
+                report.assert_called_once()
+                self.assertFalse(report.call_args.kwargs.get("is_catchup", False))
 
     def test_determine_image_scene_wardrobe_inventory(self):
         from agent.context_engine import build_environment_context

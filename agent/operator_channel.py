@@ -21,7 +21,7 @@ class OperatorChannel:
         from .delivery import checkpoint
         self.path=Path(path); self.persist=persist or checkpoint
     def load(self):
-        return read_json(self.path,{"turns":{},"checkins":"meaningful","notes":{},"alerts":{}})
+        return read_json(self.path,{"turns":{},"checkins":"daily","notes":{},"alerts":{}})
     def update(self, key, **changes):
         with file_lock(self.path):
             data=self.load(); row=data["turns"].setdefault(str(key),{})
