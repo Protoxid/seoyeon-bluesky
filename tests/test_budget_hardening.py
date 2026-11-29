@@ -288,6 +288,28 @@ class TestBudgetHardening(unittest.TestCase):
         finally:
             runner_module.budget_manager = orig_budget_mgr
 
+    def test_can_generate_image_counts_pending_image_reservations(self):
+        """Submitted/pending image holds must block can_generate_image identically to reserve()."""
+        llm_res = self.budget_mgr.reserve(0.01, action_type="llm", provider="openrouter")
+        self.assertIsNotNone(llm_res)
+        self.assertTrue(self.budget_mgr.can_generate_image()[0])
+
+        held_ids = []
+        for idx in range(config.max_images_per_day):
+            res_id = self.budget_mgr.reserve(0.045, action_type="image_generation", provider="kie.ai")
+            self.assertIsNotNone(res_id)
+            if idx < config.max_images_per_day - 1:
+                self.budget_mgr.mark_submitted(res_id, f"task_{idx}")
+            held_ids.append(res_id)
+
+        allowed, reason = self.budget_mgr.can_generate_image()
+        self.assertFalse(allowed)
+        self.assertIn("Daily image limit reached", reason)
+        self.assertIsNone(self.budget_mgr.reserve(0.045, action_type="image_generation", provider="kie.ai"))
+
+        self.budget_mgr.release(held_ids[-1])
+        self.assertTrue(self.budget_mgr.can_generate_image()[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -202,8 +202,12 @@ class BudgetManager:
 
         data = self._load_ledger()
         img_count = data.get("daily_images_count", 0)
-        if img_count >= config.max_images_per_day:
-            return False, f"Daily image limit reached ({img_count}/{config.max_images_per_day})."
+        pending = sum(
+            r.get("action_type") == "image_generation"
+            for r in data.get("active_reservations", {}).values()
+        )
+        if img_count + pending >= config.max_images_per_day:
+            return False, f"Daily image limit reached ({img_count} used, {pending} pending / {config.max_images_per_day})."
 
         return self.can_spend(IMAGE_GEN_COST)
 
