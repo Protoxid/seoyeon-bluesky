@@ -310,6 +310,61 @@ class TestBudgetHardening(unittest.TestCase):
         self.budget_mgr.release(held_ids[-1])
         self.assertTrue(self.budget_mgr.can_generate_image()[0])
 
+    def test_reconcile_zero_cost_and_prior_day_image_do_not_consume_today_slots(self):
+        """Verified $0.00 failed images and prior-Seoul-day reconciliations must not use today's image quota."""
+        zero_res = self.budget_mgr.reserve(0.045, action_type="image_generation", provider="kie.ai")
+        self.assertIsNotNone(zero_res)
+        self.budget_mgr.mark_submitted(zero_res, "task_zero")
+        self.budget_mgr.reconcile(
+            zero_res,
+            0.0,
+            action_type="image_generation",
+            details="kie receipt failed",
+            request_id="task_zero",
+        )
+        summary = self.budget_mgr.get_summary()
+        self.assertEqual(summary["daily_images_count"], 0)
+        self.assertNotIn(zero_res, self.budget_mgr.get_active_reservations())
+        data = self.budget_mgr._load_ledger()
+        self.assertIn(zero_res, data.get("reconciled_ids", []))
+        self.assertEqual(data["history"][-1]["cost_usd"], 0.0)
+
+        prior_res = self.budget_mgr.reserve(0.045, action_type="image_generation", provider="kie.ai")
+        self.assertIsNotNone(prior_res)
+        self.budget_mgr.mark_submitted(prior_res, "task_prior")
+        data = self.budget_mgr._load_ledger()
+        data["active_reservations"][prior_res]["timestamp"] = "2000-01-01T00:00:00+00:00"
+        self.budget_mgr._save_ledger(data)
+
+        self.budget_mgr.reconcile(
+            prior_res,
+            0.045,
+            action_type="image_generation",
+            details="kie receipt verified",
+            request_id="task_prior",
+        )
+        summary = self.budget_mgr.get_summary()
+        self.assertAlmostEqual(summary["daily_spend_usd"], 0.045, places=4)
+        self.assertEqual(summary["daily_images_count"], 0)
+        self.assertNotIn(prior_res, self.budget_mgr.get_active_reservations())
+        data = self.budget_mgr._load_ledger()
+        self.assertEqual(data["history"][-1]["cost_usd"], 0.045)
+        self.assertEqual(data["history"][-1]["request_id"], "task_prior")
+
+        today_res = self.budget_mgr.reserve(0.045, action_type="image_generation", provider="kie.ai")
+        self.assertIsNotNone(today_res)
+        self.budget_mgr.mark_submitted(today_res, "task_today")
+        self.budget_mgr.reconcile(
+            today_res,
+            0.045,
+            action_type="image_generation",
+            details="provider completion",
+            request_id="task_today",
+        )
+        summary = self.budget_mgr.get_summary()
+        self.assertEqual(summary["daily_images_count"], 1)
+        self.assertAlmostEqual(summary["daily_spend_usd"], 0.090, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

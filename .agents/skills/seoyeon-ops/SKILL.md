@@ -11,7 +11,7 @@ Before pushing code, run the isolated suite, `python agent_runner.py --status`, 
 
 `--auto`, `--check-master`, `--daily-summary`, `--ask-master` and `--consolidate` are live operational commands. Do not run them merely as tests. `--preview` can incur real provider charges despite blocking publication and isolating state; it does not debit the production ledger.
 
-For uncertainty, inspect `python scripts/maintain.py pending`. Verify provider receipts before reconciliation. Never automatically resend a timed-out DM or Telegram message. Never discard submitted cost reservations because time passed. Failed vault decryption blocks saving; preserve ciphertext and keys.
+For uncertainty, inspect `python scripts/maintain.py pending`. Verify provider receipts before reconciliation. Never automatically resend a timed-out DM or Telegram message. Never discard submitted cost reservations because time passed; submitted Kie.ai image holds with a `taskId` auto-reconcile on live wakeup only against verified `recordInfo` receipts, never by elapsed time. Failed vault decryption blocks saving; preserve ciphertext and keys.
 
 Do not print private messages, decrypted files or tokens. Production checkpoint configuration requires explicit operational authorization. Preserve the latest remote state when integrating source changes.
 

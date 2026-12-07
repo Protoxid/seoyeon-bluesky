@@ -19,8 +19,9 @@ import pathlib
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from PIL import Image
 
 from .config import PROJECT_ROOT, config
@@ -333,6 +334,104 @@ class ImageEngine:
                 print(f"[Kie ImageEngine] Polling notice: {e}")
 
         return None, prompt, f"Kie task {task_id} timed out after {timeout}s"
+
+    def query_task_receipt(self, task_id: str) -> Tuple[str, str]:
+        """Read-only Kie.ai task receipt check. Returns (outcome, note)."""
+        from .runtime import MODE
+        if MODE.get() == "offline" or not self.api_key or not task_id:
+            return "unknown", "unavailable"
+
+        poll_url = f"{KIE_API_BASE}/api/v1/jobs/recordInfo?taskId={urllib.parse.quote(task_id, safe='')}"
+        req = urllib.request.Request(poll_url, headers={"Authorization": f"Bearer {self.api_key}"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            return "unknown", type(exc).__name__
+
+        if data.get("code") not in (None, 200) or not isinstance(data.get("data"), dict):
+            return "unknown", f"code={data.get('code')}"
+
+        job_data = data.get("data") or {}
+        raw_state = job_data.get("state") if job_data.get("state") is not None else job_data.get("status", "")
+        state = str(raw_state or "").strip().lower()
+        success_flag = job_data.get("successFlag")
+
+        if state in ("success", "succeeded", "completed", "1") or success_flag == 1:
+            return "completed", f"state={state or success_flag}"
+        if state in ("fail", "failed", "error", "2", "3") or success_flag in (2, 3):
+            fail_msg = str(job_data.get("failMsg") or job_data.get("errorMessage") or state or "failed")[:120]
+            return "failed", fail_msg
+        return "pending", f"state={state or 'unknown'}"
+
+    def reconcile_pending_image_reservations(
+        self,
+        budget_mgr=None,
+        dry_run: Optional[bool] = None,
+    ) -> Dict[str, int]:
+        """Settle submitted Kie.ai image reservations only against verified provider receipts."""
+        counts = {"completed": 0, "failed": 0, "pending": 0, "missing_task_id": 0, "unknown": 0}
+        from .runtime import MODE
+        is_dry = (dry_run if dry_run is not None else config.dry_run) or MODE.get() != "live"
+        if is_dry or not self.api_key:
+            return counts
+
+        if budget_mgr is None:
+            from .budget_manager import budget_manager as mgr
+        else:
+            mgr = budget_mgr
+        from .budget_manager import IMAGE_GEN_COST
+
+        active = dict(mgr.get_active_reservations())
+        for res_id, info in active.items():
+            if not isinstance(info, dict):
+                continue
+            if info.get("status") != "submitted" or info.get("action_type") != "image_generation":
+                continue
+            if (info.get("provider") or "").lower() not in ("kie.ai", "kie", ""):
+                continue
+
+            task_id = str(info.get("request_id") or "").strip()
+            if not task_id:
+                counts["missing_task_id"] += 1
+                continue
+
+            outcome, note = self.query_task_receipt(task_id)
+            if outcome == "completed":
+                raw_amount = info.get("amount_usd")
+                cost = float(raw_amount) if isinstance(raw_amount, (int, float)) and raw_amount > 0 else IMAGE_GEN_COST
+                mgr.reconcile(
+                    res_id,
+                    cost,
+                    model=info.get("model", ""),
+                    action_type="image_generation",
+                    details=f"kie receipt verified ({note})",
+                    request_id=task_id,
+                )
+                counts["completed"] += 1
+                print(f"[ImageEngine] Reconciled completed Kie task {task_id} ({res_id}, ${cost:.3f}).")
+            elif outcome == "failed":
+                mgr.reconcile(
+                    res_id,
+                    0.0,
+                    model=info.get("model", ""),
+                    action_type="image_generation",
+                    details=f"kie receipt failed ({note})",
+                    request_id=task_id,
+                )
+                counts["failed"] += 1
+                print(f"[ImageEngine] Reconciled failed Kie task {task_id} ({res_id}, $0.000).")
+            elif outcome == "pending":
+                counts["pending"] += 1
+            else:
+                counts["unknown"] += 1
+
+        if counts["missing_task_id"]:
+            print(
+                f"[ImageEngine] {counts['missing_task_id']} submitted Kie reservation(s) have no taskId; "
+                "inspect with scripts/maintain.py pending."
+            )
+        return counts
 
 
 image_engine = ImageEngine()

@@ -290,8 +290,20 @@ class BudgetManager:
         data["daily_spend_usd"] = round(data.get("daily_spend_usd", 0.0) + actual_cost_usd, 4)
         data["monthly_spend_usd"] = round(data.get("monthly_spend_usd", 0.0) + actual_cost_usd, 4)
 
-        if action_type == "image_generation":
-            data["daily_images_count"] = data.get("daily_images_count", 0) + 1
+        if action_type == "image_generation" and actual_cost_usd > 0:
+            count_today = True
+            prior_ts = prior_res.get("timestamp") if isinstance(prior_res, dict) else None
+            if prior_ts:
+                try:
+                    parsed = dt.datetime.fromisoformat(prior_ts)
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+                    kst_day = parsed.astimezone(dt.timezone(dt.timedelta(hours=9))).date().isoformat()
+                    count_today = kst_day == data.get("current_day")
+                except Exception:
+                    count_today = True
+            if count_today:
+                data["daily_images_count"] = data.get("daily_images_count", 0) + 1
 
         total_tokens = prompt_tokens + completion_tokens
         if total_tokens > 0:

@@ -728,6 +728,10 @@ def run_tick(
         from .state_manager import state_manager
         now = get_seoul_datetime()
         state_manager.update_circadian_dynamics(now.hour, now.day, now=now)
+        try:
+            image_engine.reconcile_pending_image_reservations(budget_manager, dry_run=is_dry)
+        except Exception as exc:
+            print(f"[ImageEngine] Pending reservation check skipped: {type(exc).__name__}")
 
     # 2. Build Environment & Temporal Context
     posts_today, replies_today, dms_today, likes_today = memory_store.get_activity_counts_today()
