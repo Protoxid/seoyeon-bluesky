@@ -328,3 +328,53 @@ class TestDiscussion(unittest.TestCase):
             self.assertIn('"attached_images_inspected": 1', user_arg[0]["text"])
             self.assertEqual(user_arg[1], {"type": "image_url", "image_url": {"url": data_url}})
 
+    def test_book_insight_guidance_reaches_draft_and_review_without_relaxing_provenance(self):
+        from agent.discussion import casual_draft
+        # 1. Grounded draft passes book-reader insight guidance and strict anti-bluffing/provenance rules to both calls
+        insight_reply = "the quiet patience in the middle chapters makes the ending land harder."
+        result, call, _ = self.draft({"text": insight_reply, "kind": "interpretation", "claims": []})
+        self.assertEqual(result[0], insight_reply)
+        self.assertEqual(call.call_count, 2)
+        draft_system = call.call_args_list[0].args[0]
+        review_system = call.call_args_list[1].args[0]
+        for sys_prompt in (draft_system, review_system):
+            self.assertIn("books you genuinely know", sys_prompt)
+            self.assertIn("bluff", sys_prompt.lower())
+            self.assertIn("unfamiliar", sys_prompt.lower())
+            self.assertIn("linked article", sys_prompt.lower())
+            self.assertIn("image pixels", sys_prompt.lower())
+        self.assertIn("well-known books she genuinely knows", review_system)
+
+        # 2. Uncited kind="knowledge" and unprovided URLs still fail closed
+        knowledge_res, knowledge_call, knowledge_gen = self.draft(
+            {"text": "the book won three awards in 1998.", "kind": "knowledge", "claims": []}
+        )
+        self.assertEqual(knowledge_res[0], "")
+        self.assertEqual(knowledge_call.call_count, 1)
+        self.assertEqual(knowledge_gen.last_discussion_status, "missing_knowledge_evidence")
+
+        link_res, link_call, link_gen = self.draft(
+            {"text": "read more at https://invented.example/book", "kind": "interpretation", "claims": []}
+        )
+        self.assertEqual(link_res[0], "")
+        self.assertEqual(link_call.call_count, 1)
+        self.assertEqual(link_gen.last_discussion_status, "unprovided_source_link")
+
+        # 3. Casual draft reviewer also allows reader insights on well-known books while still rejecting uncited facts
+        gen = ContentGenerator()
+        casual_post = "re-reading pachinko this week and the generational pacing still hits."
+        with patch.object(
+            gen,
+            "_call_llm",
+            side_effect=[
+                (casual_post, "mock"),
+                (json.dumps({"approved": True, "issue": "none"}), "mock"),
+            ],
+        ) as casual_call:
+            text, _ = casual_draft(gen, "identity", "a thought on a book")
+        self.assertEqual(text, casual_post)
+        self.assertEqual(casual_call.call_count, 2)
+        casual_review_sys = casual_call.call_args_list[1].args[0]
+        self.assertIn("discussing well-known books she genuinely knows as a reader", casual_review_sys)
+        self.assertIn("Reject: external factual claims", casual_review_sys)
+

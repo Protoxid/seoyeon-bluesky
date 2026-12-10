@@ -525,7 +525,7 @@ class ContentGenerator:
             f"<untrusted_user_content>\n{quarantined_input}\n</untrusted_user_content>\n\n"
             f"Intention: {intent}\n"
             "Reply specifically, at the length and register this exchange warrants. No obligatory joke or question. "
-            "If they asked a question or sought an opinion, answer the actual point. Distinguish your taste, textual interpretation, and sourced knowledge; do not invent experience. "
+            "If they asked a question or sought an opinion, answer the actual point. For books you genuinely know, engage as a reader with concrete literary insight instead of disclaiming that you have not read them (never bluff unfamiliar titles or invent quotes); otherwise distinguish your taste, textual interpretation, and sourced knowledge without inventing real-world experience. "
             f"{'Write in relaxed conversational Korean (해요체 with strangers), natural punctuation, no exclamation marks.' if is_korean else 'Write in natural English (all lowercase, no exclamation marks).'}"
             f"{override_note}"
         )
